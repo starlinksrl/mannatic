@@ -1,12 +1,47 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: mannatic-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mannatic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-mannatic}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "effective_cache_size=128MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "maintenance_work_mem=32MB"
+      - "-c"
+      - "max_connections=30"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+      - ./packaging/init-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - mannatic-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mannatic} -d ${POSTGRES_DB:-mannatic}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 64M
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
       network: host
       args:
-        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
         NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY}
         NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}
@@ -14,6 +49,9 @@ services:
         NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY}
     container_name: mannatic-app
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${APP_PORT:-8001}:3000"
     env_file:
@@ -21,8 +59,12 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - UPLOADS_DIR=/app/uploads
+    volumes:
+      - ./uploads:/app/uploads
     networks:
       - web-network
+      - mannatic-internal
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health || exit 1"]
       interval: 30s
@@ -39,3 +81,5 @@ services:
 networks:
   web-network:
     external: true
+  mannatic-internal:
+    driver: bridge

@@ -79,8 +79,6 @@ export default function InfoPage() {
         return null; // Render nothing or a loader while redirecting
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://supabase.com/dashboard';
-
     return (
         <>
             <Header title="Informazioni Applicazione" />
@@ -119,10 +117,10 @@ export default function InfoPage() {
                         <CardHeader>
                             <CardTitle className="flex items-center gap-3">
                                 <HardDrive className="h-6 w-6" />
-                                Monitoraggio Risorse Supabase
+                                Infrastruttura & Database (VPS)
                             </CardTitle>
                              <CardDescription>
-                                Accedi alla console Supabase per visualizzare la struttura delle tabelle, i dati e i log di rete.
+                                Database PostgreSQL 16 e Storage file ospitati interamente sulla tua VPS dedicata.
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
@@ -130,21 +128,15 @@ export default function InfoPage() {
                                  <li className="flex items-start gap-4">
                                     <Database className="h-5 w-5 mt-1 text-primary" />
                                     <div className="flex-1">
-                                        <p className="font-semibold">Database (Supabase PostgreSQL)</p>
-                                        <p className="text-sm text-muted-foreground">Esplora e gestisci direttamente le tabelle e le politiche RLS nel database.</p>
-                                        <a href={supabaseUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline inline-flex items-center gap-1 mt-1">
-                                            Vai alla Dashboard Supabase <ExternalLink className="h-3 w-3" />
-                                        </a>
+                                        <p className="font-semibold">Database (PostgreSQL 16 Self-Hosted)</p>
+                                        <p className="text-sm text-muted-foreground">Ospitato nel container Docker <code>mannatic-db</code> sulla VPS con backup giornaliero automatico.</p>
                                     </div>
                                 </li>
                                  <li className="flex items-start gap-4">
                                     <FileText className="h-5 w-5 mt-1 text-primary" />
                                     <div className="flex-1">
-                                        <p className="font-semibold">Log Applicazione (Cloud Logging)</p>
-                                        <p className="text-sm text-muted-foreground">Visualizza i log del server, incluse le operazioni AI e l'invio delle email.</p>
-                                        <a href={supabaseUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline inline-flex items-center gap-1 mt-1">
-                                            Vai ai Log <ExternalLink className="h-3 w-3" />
-                                        </a>
+                                        <p className="font-semibold">Storage Allegati Locale</p>
+                                        <p className="text-sm text-muted-foreground">Tutti gli allegati, PDF e loghi sono salvati su disco locale VPS in <code>/opt/apps/mannatic/uploads</code>.</p>
                                     </div>
                                 </li>
                             </ul>

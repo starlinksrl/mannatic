@@ -6,8 +6,7 @@ import { Header } from '@/components/dashboard/header';
 import { useUser } from '@/contexts/user-context';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Company, addCompany, getCompanies, getCompaniesByDistributorId, deleteCompanyAndSubcollections, updateCompany, getUsers } from '@/lib/data';
-import { supabase } from '@/lib/supabase';
+import { Company, addCompany, getCompanies, getCompaniesByDistributorId, deleteCompanyAndSubcollections, updateCompany, getUsers, getClientCountByCompanyId } from '@/lib/data';
 import { Loader, PlusCircle, Building, MoreHorizontal, Pencil, Trash2, Import, UserPlus, Users } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -37,26 +36,13 @@ function ClientCountCell({ companyId }: { companyId: string }) {
     const [count, setCount] = useState<number | null>(null);
 
     useEffect(() => {
+        let active = true;
         const fetchCount = async () => {
-            const { count: c } = await supabase
-                .from('users')
-                .select('*', { count: 'exact', head: true })
-                .eq('company_id', companyId)
-                .eq('role', 'Client');
-            setCount(c || 0);
+            const c = await getClientCountByCompanyId(companyId);
+            if (active) setCount(c);
         };
         fetchCount();
-
-        const channel = supabase
-            .channel(`company-clients-cell-${companyId}`)
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'users', filter: `company_id=eq.${companyId}` }, () => {
-                fetchCount();
-            })
-            .subscribe();
-
-        return () => {
-            supabase.removeChannel(channel);
-        };
+        return () => { active = false; };
     }, [companyId]);
 
     if (count === null) {

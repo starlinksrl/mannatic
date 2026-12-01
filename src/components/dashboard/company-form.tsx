@@ -22,7 +22,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Company } from '@/lib/types';
 import { Loader } from 'lucide-react';
 import { useMaps } from '@/contexts/maps-context';
-import { supabase } from '@/lib/supabase';
+import { getClientCountByCompanyId } from '@/lib/data';
 import { Badge } from '@/components/ui/badge';
 
 
@@ -74,27 +74,13 @@ export function CompanyForm({ isOpen, setIsOpen, onSubmit, company }: CompanyFor
 
     useEffect(() => {
         if (!isOpen || !company?.id) return;
-        
+        let active = true;
         const fetchCount = async () => {
-            const { count } = await supabase
-                .from('users')
-                .select('*', { count: 'exact', head: true })
-                .eq('company_id', company.id)
-                .eq('role', 'Client');
-            setClientCount(count || 0);
+            const count = await getClientCountByCompanyId(company.id);
+            if (active) setClientCount(count);
         };
         fetchCount();
-
-        const channel = supabase
-            .channel(`company-clients-${company.id}`)
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'users', filter: `company_id=eq.${company.id}` }, () => {
-                fetchCount();
-            })
-            .subscribe();
-
-        return () => {
-            supabase.removeChannel(channel);
-        };
+        return () => { active = false; };
     }, [company?.id, isOpen]);
 
     const form = useForm<z.infer<typeof createFormSchema | typeof editFormSchema>>({

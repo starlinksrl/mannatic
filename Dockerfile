@@ -20,16 +20,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-old-space-size=1024"
 
 # Variabili pubbliche per il build Next.js
-ARG NEXT_PUBLIC_SUPABASE_URL
-ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_FIREBASE_API_KEY
 ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
 ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID
 ARG NEXT_PUBLIC_VAPID_PUBLIC_KEY
 
-ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL
-ENV NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
 ENV NEXT_PUBLIC_FIREBASE_API_KEY=$NEXT_PUBLIC_FIREBASE_API_KEY
 ENV NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
@@ -54,9 +50,9 @@ RUN adduser --system --uid 1001 nextjs
 # File pubblici e statici
 COPY --from=builder /app/public ./public
 
-# Permessi per la cache di prerender
-RUN mkdir .next
-RUN chown nextjs:nodejs .next
+# Permessi per la cache di prerender e directory uploads locale
+RUN mkdir -p .next /app/uploads
+RUN chown -R nextjs:nodejs .next /app/uploads
 
 # Copia solo il build standalone compilato (ottimizzazione <200MB)
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./

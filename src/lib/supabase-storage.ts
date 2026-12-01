@@ -1,47 +1,33 @@
-import { supabase, getServiceSupabase } from '@/lib/supabase';
+/**
+ * Storage locale su VPS (sostituisce Supabase Storage mantenendo la stessa API).
+ * - Lato browser: invia il file a POST /api/storage/upload
+ * - Lato server (Node.js): salva direttamente su UPLOADS_DIR (/app/uploads)
+ */
 
 const BUCKET_NAME = 'attachments';
-let bucketChecked = false;
 
 export async function ensureAttachmentsBucket(): Promise<string> {
-  if (bucketChecked) return BUCKET_NAME;
-  try {
-    const client = getServiceSupabase();
-    const { data: buckets } = await client.storage.listBuckets();
-    const exists = buckets?.some(b => b.name === BUCKET_NAME);
-    if (!exists) {
-      await client.storage.createBucket(BUCKET_NAME, {
-        public: false, // Bucket privato
-        fileSizeLimit: 52428800, // 50MB
-      });
-    }
-    bucketChecked = true;
-  } catch (err) {
-    console.warn('Auto-create private bucket notice:', err);
-  }
   return BUCKET_NAME;
 }
 
-export async function getSignedFileUrl(path: string, expiresInSeconds: number = 60 * 60 * 24 * 365): Promise<string> {
-  try {
-    const client = getServiceSupabase();
-    // If full URL was stored, extract path relative to bucket
-    let relativePath = path;
-    if (path.includes('/attachments/')) {
-      relativePath = path.split('/attachments/')[1];
+export async function getSignedFileUrl(filePath: string, _expiresInSeconds?: number): Promise<string> {
+  if (!filePath) return '';
+  if (filePath.startsWith('/api/storage/file/')) return filePath;
+  if (filePath.startsWith('data:')) return filePath;
+
+  // Compatibilità con eventuali vecchi URL Supabase Storage
+  if (filePath.includes('/storage/v1/object/')) {
+    const match = filePath.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/attachments\/([^?]+)/);
+    if (match && match[1]) {
+      return `/api/storage/file/${decodeURIComponent(match[1])}`;
     }
-    const { data, error } = await client.storage
-      .from(BUCKET_NAME)
-      .createSignedUrl(relativePath, expiresInSeconds);
-    if (error || !data?.signedUrl) {
-      const { data: fallback } = client.storage.from(BUCKET_NAME).getPublicUrl(relativePath);
-      return fallback.publicUrl;
-    }
-    return data.signedUrl;
-  } catch (e) {
-    console.error('Error generating signed URL:', e);
-    return path;
   }
+  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+    return filePath;
+  }
+
+  const clean = filePath.replace(/^\/+/, '');
+  return `/api/storage/file/${clean}`;
 }
 
 export async function uploadFileToSupabase(
@@ -50,47 +36,75 @@ export async function uploadFileToSupabase(
   folder: string = 'attachments'
 ): Promise<{ url: string; path: string; error?: string }> {
   try {
-    const bucket = await ensureAttachmentsBucket();
-    const cleanFileName = fileName.replace(/[^a-zA-Z0-9_.-]/g, '_');
-    const path = `${folder}/${Date.now()}_${cleanFileName}`;
+    // Lato Client (Browser) -> usa API route /api/storage/upload
+    if (typeof window !== 'undefined') {
+      if (fileOrBase64 instanceof File) {
+        const formData = new FormData();
+        formData.append('file', fileOrBase64);
+        formData.append('fileName', fileName);
+        formData.append('folder', folder);
 
-    let body: any;
-    let contentType = 'application/octet-stream';
+        const res = await fetch('/api/storage/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { url: '', path: '', error: data.error || 'Upload fallito' };
+        }
+        return { url: data.url, path: data.path };
+      } else if (typeof fileOrBase64 === 'string') {
+        const res = await fetch('/api/storage/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base64: fileOrBase64, fileName, folder }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { url: '', path: '', error: data.error || 'Upload fallito' };
+        }
+        return { url: data.url, path: data.path };
+      }
+    }
 
+    // Lato Server (Node.js) -> scrittura diretta su filesystem locale
+    const fs = await import('fs/promises');
+    const pathMod = await import('path');
+
+    const uploadsRoot = pathMod.resolve(process.env.UPLOADS_DIR || pathMod.join(process.cwd(), 'uploads'));
+    const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9_.-]/g, '_').replace(/^\.+/, '');
+    const safeFolder = folder.split('/').map(sanitize).filter(Boolean).join('/') || 'attachments';
+    const safeFileName = `${Date.now()}_${sanitize(fileName) || 'file'}`;
+    const relativePath = `${safeFolder}/${safeFileName}`;
+    const fullPath = pathMod.resolve(uploadsRoot, relativePath);
+
+    if (!fullPath.startsWith(uploadsRoot + pathMod.sep)) {
+      return { url: '', path: '', error: 'Percorso file non valido' };
+    }
+
+    let buffer: Buffer;
     if (typeof fileOrBase64 === 'string' && fileOrBase64.startsWith('data:')) {
-      const parts = fileOrBase64.split(';base64,');
-      const header = parts[0];
-      contentType = header.replace('data:', '');
-      const base64Data = parts[1];
-      body = Buffer.from(base64Data, 'base64');
-    } else if (typeof fileOrBase64 === 'string' && fileOrBase64.length > 0) {
-      body = Buffer.from(fileOrBase64, 'utf-8');
-      contentType = 'text/plain';
-    } else if (fileOrBase64 instanceof File) {
-      body = fileOrBase64;
-      contentType = fileOrBase64.type || contentType;
+      const base64Data = fileOrBase64.split(';base64,')[1] || '';
+      buffer = Buffer.from(base64Data, 'base64');
+    } else if (typeof fileOrBase64 === 'string') {
+      buffer = Buffer.from(fileOrBase64, 'utf-8');
+    } else if (Buffer.isBuffer(fileOrBase64)) {
+      buffer = fileOrBase64;
+    } else if (typeof File !== 'undefined' && fileOrBase64 instanceof File) {
+      buffer = Buffer.from(await fileOrBase64.arrayBuffer());
     } else {
-      body = fileOrBase64;
+      return { url: '', path: '', error: 'Formato file non supportato' };
     }
 
-    const client = getServiceSupabase();
-    const { error: uploadErr } = await client.storage
-      .from(bucket)
-      .upload(path, body, { contentType, upsert: true });
+    await fs.mkdir(pathMod.dirname(fullPath), { recursive: true });
+    await fs.writeFile(fullPath, buffer);
 
-    if (uploadErr) {
-      console.error('Supabase Private Storage Upload Error:', uploadErr);
-      return { url: '', path: '', error: uploadErr.message };
-    }
-
-    // Genera URL firmato sicuro per il bucket privato
-    const signedUrl = await getSignedFileUrl(path);
     return {
-      url: signedUrl,
-      path,
+      url: `/api/storage/file/${relativePath}`,
+      path: relativePath,
     };
   } catch (error: any) {
-    console.error('Error uploading file to Supabase private storage:', error);
+    console.error('Error uploading file to local VPS storage:', error);
     return { url: '', path: '', error: error?.message || 'Upload failed' };
   }
 }

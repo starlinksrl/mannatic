@@ -994,8 +994,7 @@ export async function sendOverdueTicketsAndInterventionsAlerts(companyId: string
 
         const settings = getCompanyNotificationSettings(company);
 
-        const { getSupportTickets, getInterventions, getUsers, addNotification } = await import('@/lib/data');
-        const { supabase } = await import('@/lib/supabase');
+        const { getSupportTickets, getInterventions, getUsers, addNotification, hasRecentAlertNotification } = await import('@/lib/data');
 
         const allUsers = await getUsers(companyId);
         const admins = allUsers.filter(u => (u.role === 'Admin' || u.role === 'Creator') && u.email);
@@ -1021,14 +1020,7 @@ export async function sendOverdueTicketsAndInterventionsAlerts(companyId: string
 
             for (const ticket of overdueTickets) {
                 // Verifica se è già stato inviato un sollecito nelle ultime 24 ore per questo ticket
-                const { data: recentNotifs } = await supabase
-                    .from('notifications')
-                    .select('id')
-                    .eq('related_intervention_id', ticket.id)
-                    .eq('type', 'alert')
-                    .gte('created_at', twentyFourHoursAgo);
-
-                if (recentNotifs && recentNotifs.length > 0) {
+                if (await hasRecentAlertNotification(ticket.id, twentyFourHoursAgo)) {
                     continue; // Già inviato oggi, evita spam
                 }
 
@@ -1115,14 +1107,7 @@ export async function sendOverdueTicketsAndInterventionsAlerts(companyId: string
 
             for (const intervention of overdueInterventions) {
                 // Verifica se è già stato inviato un sollecito nelle ultime 24 ore per questo intervento
-                const { data: recentNotifs } = await supabase
-                    .from('notifications')
-                    .select('id')
-                    .eq('related_intervention_id', intervention.id)
-                    .eq('type', 'alert')
-                    .gte('created_at', twentyFourHoursAgo);
-
-                if (recentNotifs && recentNotifs.length > 0) {
+                if (await hasRecentAlertNotification(intervention.id, twentyFourHoursAgo)) {
                     continue; // Già inviato oggi, evita spam
                 }
 
