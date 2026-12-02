@@ -12,7 +12,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogClose } from '../ui/dialog';
 import { useUser } from '@/contexts/user-context';
-import { addSupportMessage, updateSupportTicketStatus, deleteSupportTicket, getUserById } from '@/lib/data';
+import { addSupportMessage, updateSupportTicketStatus, deleteSupportTicket, getUserById, markRelatedNotificationsAsRead } from '@/lib/data';
 import { useToast } from '@/hooks/use-toast';
 import { format, formatDistanceToNow } from 'date-fns';
 import { it } from 'date-fns/locale';
@@ -67,6 +67,16 @@ export function SupportTicketConversation({ ticket, onBack, onTicketUpdated }: S
       mounted = false;
     };
   }, [ticket.clientId]);
+
+  // Marca automaticamente come lette sul DB tutte le notifiche di questo ticket per l'utente corrente (cross-dispositivo)
+  useEffect(() => {
+    if (!user?.id || !ticket?.id) return;
+    markRelatedNotificationsAsRead(user.id, ticket.id)
+      .then(() => {
+        window.dispatchEvent(new CustomEvent('mannatic:notifications-updated'));
+      })
+      .catch((err) => console.error('Error marking ticket notifications as read:', err));
+  }, [user?.id, ticket?.id]);
 
   // Auto-scroll to the bottom of the conversation
   useEffect(() => {

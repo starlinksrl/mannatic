@@ -34,7 +34,7 @@ import { it } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { Intervention, Client, User, InterventionPriority, InterventionStatus, InterventionType, Attachment, AppConfiguration, WorkLog, GeolocationPosition } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
-import { updateIntervention, getUserById, getAppConfiguration, updateUser } from '@/lib/data';
+import { updateIntervention, getUserById, getAppConfiguration, updateUser, markRelatedNotificationsAsRead } from '@/lib/data';
 import { ScrollArea } from '../ui/scroll-area';
 import { Separator } from '../ui/separator';
 import { useUser } from '@/contexts/user-context';
@@ -132,6 +132,16 @@ export function EditInterventionForm({ intervention, onInterventionUpdated, onCl
       cost: null,
     }
   });
+
+  useEffect(() => {
+    if (isOpen && intervention?.id && currentUser?.id) {
+      markRelatedNotificationsAsRead(currentUser.id, intervention.id)
+        .then(() => {
+          window.dispatchEvent(new CustomEvent('mannatic:notifications-updated'));
+        })
+        .catch((err) => console.error('Error marking intervention notifications as read:', err));
+    }
+  }, [isOpen, intervention?.id, currentUser?.id]);
 
   useEffect(() => {
     async function loadConfig() {

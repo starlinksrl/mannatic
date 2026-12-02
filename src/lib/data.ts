@@ -781,12 +781,24 @@ export async function markNotificationAsRead(id: string): Promise<void> {
 export async function markNotificationsAsRead(userId: string, notificationIds?: string[]): Promise<void> {
   try {
     if (notificationIds && notificationIds.length > 0) {
-      await dbQuery('UPDATE notifications SET read = true WHERE id = ANY($1::text[])', [notificationIds]);
+      await dbQuery('UPDATE notifications SET read = true WHERE id = ANY($1::text[]) AND (user_id = $2 OR user_id IS NULL)', [notificationIds, userId]);
     } else {
       await dbQuery('UPDATE notifications SET read = true WHERE user_id = $1', [userId]);
     }
   } catch (error) {
     console.error('Error marking notifications as read:', error);
+  }
+}
+
+export async function markRelatedNotificationsAsRead(userId: string, relatedInterventionId: string): Promise<void> {
+  if (!userId || !relatedInterventionId) return;
+  try {
+    await dbQuery(
+      'UPDATE notifications SET read = true WHERE related_intervention_id = $1 AND (user_id = $2 OR user_id IS NULL) AND read = false',
+      [relatedInterventionId, userId]
+    );
+  } catch (error) {
+    console.error('Error marking related notifications as read:', error);
   }
 }
 

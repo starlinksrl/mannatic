@@ -1,4 +1,3 @@
-
 'use client';
 
 import {
@@ -11,7 +10,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Bell, AlertTriangle, CheckCircle, Info, LifeBuoy } from 'lucide-react';
-import { getNotifications, markNotificationsAsRead, markNotificationAsRead } from '@/lib/data';
+import {
+  getNotifications,
+  markNotificationsAsRead,
+  markNotificationAsRead,
+  markRelatedNotificationsAsRead,
+} from '@/lib/data';
 import { useUser } from '@/contexts/user-context';
 import { Badge } from '../ui/badge';
 import { formatDistanceToNow } from 'date-fns';
@@ -26,9 +30,10 @@ export function NotificationsDropdown() {
   const router = useRouter();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState(false);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
   const isFirstFetchRef = useRef(true);
-  
+
   const fetchNotifications = useCallback(async (isInitial = false) => {
     if (!user || !currentCompany) {
       if (isInitial) setLoading(false);
@@ -37,12 +42,14 @@ export function NotificationsDropdown() {
     if (isInitial) setLoading(true);
     try {
       const userNotifications = await getNotifications(user.id, currentCompany.id);
+      // Mostra esclusivamente le notifiche NON ancora lette (sincronizzate cross-dispositivo dal DB)
+      const unreadNotifications = userNotifications.filter(n => !n.read);
 
       if (isFirstFetchRef.current) {
-        userNotifications.forEach(n => seenNotificationIdsRef.current.add(n.id));
+        unreadNotifications.forEach(n => seenNotificationIdsRef.current.add(n.id));
         isFirstFetchRef.current = false;
       } else {
-        const newlyArrived = userNotifications.filter(n => !n.read && !seenNotificationIdsRef.current.has(n.id));
+        const newlyArrived = unreadNotifications.filter(n => !seenNotificationIdsRef.current.has(n.id));
         if (newlyArrived.length > 0) {
           newlyArrived.forEach(n => {
             seenNotificationIdsRef.current.add(n.id);
@@ -70,7 +77,7 @@ export function NotificationsDropdown() {
         }
       }
 
-      setNotifications(userNotifications);
+      setNotifications(unreadNotifications);
     } catch (err) {
       console.error('Error loading notifications:', err);
     } finally {
@@ -81,44 +88,58 @@ export function NotificationsDropdown() {
   useEffect(() => {
     fetchNotifications(true);
 
-    // Polling automatico ogni 15 secondi per notifiche in tempo reale
+    // Polling automatico ogni 15 secondi per sincronizzazione cross-dispositivo
     const interval = setInterval(() => {
       fetchNotifications(false);
     }, 15000);
 
-    return () => clearInterval(interval);
+    // Sincronizzazione immediata quando la tab torna attiva o quando un ticket/notifica viene letto
+    const handleRefresh = () => fetchNotifications(false);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchNotifications(false);
+      }
+    };
+
+    window.addEventListener('mannatic:notifications-updated', handleRefresh);
+    window.addEventListener('focus', handleRefresh);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('mannatic:notifications-updated', handleRefresh);
+      window.removeEventListener('focus', handleRefresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [fetchNotifications]);
-  
+
   const markAllAsRead = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const unreadIds = notifications.filter(n => !n.read).map(n => n.id);
+    const unreadIds = notifications.map(n => n.id);
     if (unreadIds.length === 0) return;
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    setNotifications([]);
     if (user) {
       await markNotificationsAsRead(user.id, unreadIds);
-    }
-  };
-
-  const handleOpenChange = async (isOpen: boolean) => {
-    if (isOpen) {
-      const unreadIds = notifications.filter(n => !n.read).map(n => n.id);
-      if (unreadIds.length > 0) {
-        setNotifications(prev => 
-          prev.map(n => ({ ...n, read: true }))
-        );
-        if (user) {
-          await markNotificationsAsRead(user.id, unreadIds);
-        }
-      }
+      window.dispatchEvent(new CustomEvent('mannatic:notifications-updated'));
     }
   };
 
   const handleNotificationClick = async (notification: Notification) => {
-    if (!notification.read) {
-      setNotifications(prev =>
-        prev.map(n => n.id === notification.id ? { ...n, read: true } : n)
-      );
+    setOpen(false);
+    // Rimuove subito la notifica (e le eventuali altre dello stesso ticket/intervento) dalla vista locale
+    setNotifications(prev =>
+      prev.filter(n =>
+        n.id !== notification.id &&
+        (!notification.relatedInterventionId || n.relatedInterventionId !== notification.relatedInterventionId)
+      )
+    );
+
+    if (user) {
       await markNotificationAsRead(notification.id);
+      if (notification.relatedInterventionId) {
+        await markRelatedNotificationsAsRead(user.id, notification.relatedInterventionId);
+      }
+      window.dispatchEvent(new CustomEvent('mannatic:notifications-updated'));
     }
 
     if (notification.type === 'support_ticket' || notification.message.toLowerCase().includes('ticket')) {
@@ -140,7 +161,7 @@ export function NotificationsDropdown() {
 
   if (!user) return null;
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = notifications.length;
 
   const getIcon = (notification: Notification) => {
     const msg = notification.message.toLowerCase();
@@ -152,7 +173,7 @@ export function NotificationsDropdown() {
   };
 
   return (
-    <DropdownMenu onOpenChange={handleOpenChange}>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
           <Bell className="h-5 w-5" />
@@ -173,24 +194,24 @@ export function NotificationsDropdown() {
                 onClick={markAllAsRead}
                 className="text-xs text-primary hover:underline font-normal cursor-pointer"
               >
-                Segna lette
+                Segna tutte lette
               </button>
             </div>
           )}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {loading ? (
-            <div className="p-2 space-y-2">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-            </div>
+          <div className="p-2 space-y-2">
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
         ) : notifications.length > 0 ? (
-          notifications.slice(0, 8).map(notification => (
-            <DropdownMenuItem 
-              key={notification.id} 
+          notifications.slice(0, 15).map(notification => (
+            <DropdownMenuItem
+              key={notification.id}
               onClick={() => handleNotificationClick(notification)}
-              className={`flex items-start gap-3 p-3 cursor-pointer ${!notification.read ? 'bg-primary/5 font-semibold' : ''}`}
+              className="flex items-start gap-3 p-3 cursor-pointer bg-primary/5 font-semibold"
             >
               {getIcon(notification)}
               <div className="flex-1 min-w-0">
@@ -200,7 +221,7 @@ export function NotificationsDropdown() {
             </DropdownMenuItem>
           ))
         ) : (
-          <div className="p-4 text-center text-sm text-muted-foreground">Nessuna notifica presente</div>
+          <div className="p-4 text-center text-sm text-muted-foreground">Nessuna nuova notifica</div>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
